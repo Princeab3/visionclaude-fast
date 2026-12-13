@@ -21,6 +21,19 @@
 <sub>Built by <a href="https://github.com/mrdulasolutions">@mrdulasolutions</a></sub>
 </p>
 
+> **VisionClaude Fast** is an improved fork of [VisionClaude](https://github.com/mrdulasolutions/visionclaude) by [@mrdulasolutions](https://github.com/mrdulasolutions). All credit for the original goes to them.
+>
+> **What's new in this fork:**
+> - **Hybrid mode:** the iPhone calls the Claude API directly (Haiku or Sonnet) for quick answers, and uses the Mac only for tool tasks such as email, Drive, saving photos and faces
+> - **Instant answers** for easy questions (greetings, time, date), with no network round trip
+> - **"Hey Jarvis" wake phrase**, plus "Hey Jarvis, stop" to interrupt mid-reply
+> - **JARVIS persona** with short, balanced replies that match the question
+> - **Natural voice:** picks the best premium iPhone voice
+> - **Local face recognition** ("save this person as John" / "who is this?") and a people-name memory
+> - **Save photos** to the Mac's Pictures folder or to Google Drive
+> - **Works away from home** over Tailscale
+> - 7 extra skills: cooking, translator, shopping, plants, home repair, IT support, software developer
+
 <p align="center">
 <img src="https://img.shields.io/badge/Channel_Mode-Claude_Code_Direct-FF9500?style=flat-square&logo=anthropic&logoColor=white" />
 <img src="https://img.shields.io/badge/iPhone-1080p_@_30fps-FF9500?style=flat-square&logo=apple&logoColor=white" />
