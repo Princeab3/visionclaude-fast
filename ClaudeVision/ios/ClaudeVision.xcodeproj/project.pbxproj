@@ -17,6 +17,8 @@
 		513C996089182BCDA9EC21E6 /* CameraManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6399D29511D56878F01F5204 /* CameraManager.swift */; };
 		6405C8BC1770E52F7FF48717 /* SpeechManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED8607622DE3C3A56C5185B5 /* SpeechManager.swift */; };
 		724F434A533F1D7D63507D0A /* ClaudeBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F3069E25AC77AD72DFEB548 /* ClaudeBridge.swift */; };
+		E70415555F55EBB44C7E4141 /* GrokAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = F70415555F55EBB44C7E4142 /* GrokAPI.swift */; };
+		C1A0DE0000000000000D1001 /* ClaudeDirect.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A0DE0000000000000D1002 /* ClaudeDirect.swift */; };
 		7B9EB5C35AA99FFC8E91F8B2 /* RayBanManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0160BE25F91F5DE8B717653 /* RayBanManager.swift */; };
 		83375B61622FFB28135BDCA2 /* TranscriptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0BC356D66DFF1B96A3C1699 /* TranscriptView.swift */; };
 		856B82DACC849A0DC24A9525 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04B5455D3CE56E037F92BB98 /* SettingsView.swift */; };
@@ -32,6 +34,8 @@
 		04B5455D3CE56E037F92BB98 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		0730CD29BE25A17AA11DBD6B /* ClaudeConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeConfig.swift; sourceTree = "<group>"; };
 		3F3069E25AC77AD72DFEB548 /* ClaudeBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeBridge.swift; sourceTree = "<group>"; };
+		F70415555F55EBB44C7E4142 /* GrokAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GrokAPI.swift; sourceTree = "<group>"; };
+		C1A0DE0000000000000D1002 /* ClaudeDirect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeDirect.swift; sourceTree = "<group>"; };
 		43B211DB3670DC6B1096A7F0 /* VisionMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionMode.swift; sourceTree = "<group>"; };
 		485A5E24F72ECE1BCAB326AD /* ChatModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatModels.swift; sourceTree = "<group>"; };
 		57FAB5518FCC84C79B8DCA9A /* SessionViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionViewModel.swift; sourceTree = "<group>"; };
@@ -114,6 +118,8 @@
 				D1533204F4B0090BB686560D /* AudioSessionManager.swift */,
 				6399D29511D56878F01F5204 /* CameraManager.swift */,
 				3F3069E25AC77AD72DFEB548 /* ClaudeBridge.swift */,
+				F70415555F55EBB44C7E4142 /* GrokAPI.swift */,
+				C1A0DE0000000000000D1002 /* ClaudeDirect.swift */,
 				704D8A46187AD105F8BE0E3F /* FrameSource.swift */,
 				F0160BE25F91F5DE8B717653 /* RayBanManager.swift */,
 				ED8607622DE3C3A56C5185B5 /* SpeechManager.swift */,
@@ -220,6 +226,8 @@
 				513C996089182BCDA9EC21E6 /* CameraManager.swift in Sources */,
 				A2C392605B594915241F310C /* ChatModels.swift in Sources */,
 				724F434A533F1D7D63507D0A /* ClaudeBridge.swift in Sources */,
+				E70415555F55EBB44C7E4141 /* GrokAPI.swift in Sources */,
+				C1A0DE0000000000000D1001 /* ClaudeDirect.swift in Sources */,
 				1A238EAD9D1126CF37177585 /* ClaudeConfig.swift in Sources */,
 				9864E1522823865D7292FA82 /* ClaudeVisionApp.swift in Sources */,
 				C7D9F412F3607F657FC2F90A /* ContentView.swift in Sources */,
@@ -288,7 +296,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.2;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -306,7 +314,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 29QYBJKC4C;
+				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ClaudeVision/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -366,7 +374,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.2;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -383,7 +391,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 29QYBJKC4C;
+				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ClaudeVision/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -426,8 +434,8 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/facebook/meta-wearables-dat-ios";
 			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 0.5.0;
+				kind = exactVersion;
+				version = 1.0.1;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

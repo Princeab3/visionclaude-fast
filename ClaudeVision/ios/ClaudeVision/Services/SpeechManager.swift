@@ -91,9 +91,14 @@ class AudioDataPlayer: NSObject, AVAudioPlayerDelegate {
         self.completion = completion
 
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-            try session.setActive(true)
+            if WakeWord.isEnabled {
+                // Keep the mic available so "Hey Jarvis, stop" works while this plays.
+                try AudioSessionManager.shared.configureForVoiceChat()
+            } else {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+                try session.setActive(true)
+            }
 
             player = try AVAudioPlayer(data: data)
             player?.delegate = self
@@ -121,6 +126,14 @@ class AudioDataPlayer: NSObject, AVAudioPlayerDelegate {
 
 // MARK: - Speech Manager
 
+/// Lets the audio thread feed whichever recognition request is current.
+final class RecognitionRequestBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    func set(_ r: SFSpeechAudioBufferRecognitionRequest?) { lock.lock(); request = r; lock.unlock() }
+    func append(_ buffer: AVAudioPCMBuffer) { lock.lock(); request?.append(buffer); lock.unlock() }
+}
+
 @MainActor
 class SpeechManager: NSObject, ObservableObject {
     // STT state
@@ -133,6 +146,7 @@ class SpeechManager: NSObject, ObservableObject {
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private let audioEngine = AVAudioEngine()
+    private let requestBox = RecognitionRequestBox()
 
     // TTS — ElevenLabs (direct REST, no package)
     private var elevenLabsClient: ElevenLabsTTSClient?
@@ -146,6 +160,13 @@ class SpeechManager: NSObject, ObservableObject {
     private var pauseThreshold: TimeInterval = 1.5
     var onSpeechPause: ((String) -> Void)?
     var onSpeechFinished: (() -> Void)?
+    /// Recognition stopped on its own without delivering text (error, timeout or empty final result).
+    var onListeningEnded: (() -> Void)?
+    /// Bumped on every start, so callbacks from an older, cancelled recognition task are ignored.
+    private var listenGeneration = 0
+    /// Listening during a spoken reply, only to catch "Hey Jarvis, stop".
+    private(set) var isBargeInListening = false
+    var onStopCommand: (() -> Void)?
 
     override init() {
         super.init()
@@ -185,75 +206,108 @@ class SpeechManager: NSObject, ObservableObject {
 
     // MARK: - STT (Apple Speech — on-device)
 
-    func startListening() throws {
+    /// `whileSpeaking`: keep the current reply playing and only listen for "Hey Jarvis, stop".
+    func startListening(whileSpeaking: Bool = false) throws {
         // Stop any current speech first, then wait for audio session to settle
-        if isSpeaking {
+        if isSpeaking && !whileSpeaking {
             stopSpeaking()
             // Give audio session time to transition before reconfiguring
             Thread.sleep(forTimeInterval: 0.15)
         }
-        stopListening()
+        endRecognition()
 
-        // Reconfigure audio session for recording
-        try? AudioSessionManager.shared.configureForVoiceChat()
-
-        // Reset audio engine to pick up current route (iPhone mic vs Bluetooth)
-        audioEngine.reset()
+        // In wake-phrase mode the mic engine stays running between turns, so switching between
+        // normal listening and "stop" listening never interrupts audio that is playing.
+        if !audioEngine.isRunning {
+            if !whileSpeaking { try? AudioSessionManager.shared.configureForVoiceChat() }
+            try startAudioEngine()
+        }
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.addsPunctuation = true
-
         if speechRecognizer?.supportsOnDeviceRecognition == true {
             request.requiresOnDeviceRecognition = true
         }
-
         recognitionRequest = request
+        requestBox.set(request)
 
+        listenGeneration += 1
+        let generation = listenGeneration
+        recognitionTask = speechRecognizer?.recognitionTask(with: request) { [weak self] result, error in
+            Task { @MainActor in
+                guard let self, generation == self.listenGeneration, self.isListening else { return }
+                if self.isBargeInListening {
+                    // Act on partial results right away; never show or send the text.
+                    if let text = result?.bestTranscription.formattedString, WakeWord.isStopCommand(text) {
+                        self.stopListening()
+                        self.onStopCommand?()
+                    } else if error != nil || result?.isFinal == true {
+                        self.stopListening()
+                    }
+                    return
+                }
+                if let result {
+                    self.transcribedText = result.bestTranscription.formattedString
+                    self.resetSilenceTimer()
+                    if result.isFinal {
+                        self.handleFinalResult()
+                        return
+                    }
+                }
+                if error != nil {
+                    self.stopListening()
+                    self.onListeningEnded?()
+                }
+            }
+        }
+
+        isListening = true
+        isBargeInListening = whileSpeaking
+        transcribedText = ""
+    }
+
+    private func startAudioEngine() throws {
+        // Reset audio engine to pick up current route (iPhone mic vs Bluetooth)
+        audioEngine.reset()
         let inputNode = audioEngine.inputNode
         // Use the node's ACTUAL output format — this adapts to whatever
         // audio route is active (iPhone mic = 48kHz, Bluetooth HFP = 16kHz)
         let recordingFormat = inputNode.outputFormat(forBus: 0)
-
         // Guard against zero-channel format (happens during route transitions)
         guard recordingFormat.channelCount > 0, recordingFormat.sampleRate > 0 else {
             throw NSError(domain: "SpeechManager", code: -1,
                          userInfo: [NSLocalizedDescriptionKey: "Audio input not ready — try again"])
         }
-
-        inputNode.installTap(onBus: 0, bufferSize: 4096, format: recordingFormat) { [weak self] buffer, _ in
-            self?.recognitionRequest?.append(buffer)
+        let box = requestBox
+        inputNode.installTap(onBus: 0, bufferSize: 4096, format: recordingFormat) { buffer, _ in
+            box.append(buffer) // audio thread: goes to whichever recognition is current, if any
         }
-
         audioEngine.prepare()
         try audioEngine.start()
-
-        recognitionTask = speechRecognizer?.recognitionTask(with: request) { [weak self] result, error in
-            Task { @MainActor in
-                guard let self else { return }
-                if let result {
-                    self.transcribedText = result.bestTranscription.formattedString
-                    self.resetSilenceTimer()
-                    if result.isFinal { self.handleFinalResult() }
-                }
-                if error != nil { self.stopListening() }
-            }
-        }
-
-        isListening = true
-        transcribedText = ""
     }
 
-    func stopListening() {
+    /// Ends the current recognition but leaves the mic engine running.
+    private func endRecognition() {
         silenceTimer?.invalidate()
         silenceTimer = nil
-        audioEngine.stop()
-        audioEngine.inputNode.removeTap(onBus: 0)
+        requestBox.set(nil)
         recognitionRequest?.endAudio()
         recognitionRequest = nil
         recognitionTask?.cancel()
         recognitionTask = nil
         isListening = false
+        isBargeInListening = false
+    }
+
+    /// Ends recognition. The mic engine keeps running in wake-phrase mode (unless `releaseMic`),
+    /// so the next listen starts without an audio-route hiccup.
+    func stopListening(releaseMic: Bool = false) {
+        endRecognition()
+        if releaseMic || !WakeWord.isEnabled, audioEngine.isRunning {
+            audioEngine.stop()
+            audioEngine.inputNode.removeTap(onBus: 0)
+        }
     }
 
     private func resetSilenceTimer() {
@@ -272,17 +326,16 @@ class SpeechManager: NSObject, ObservableObject {
 
     private func handleFinalResult() {
         let text = transcribedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
         stopListening()
-        onSpeechPause?(text)
+        if text.isEmpty { onListeningEnded?() } else { onSpeechPause?(text) }
     }
 
     // MARK: - TTS
 
-    func speak(_ text: String) {
+    func speak(_ text: String, appleOnly: Bool = false) {
         isSpeaking = true
 
-        if let client = elevenLabsClient {
+        if !appleOnly, let client = elevenLabsClient {
             speakWithElevenLabs(client, text: text)
         } else {
             speakWithApple(text)
@@ -348,16 +401,35 @@ class SpeechManager: NSObject, ObservableObject {
 
     private func speakWithApple(_ text: String) {
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
-
-        if let premiumVoice = AVSpeechSynthesisVoice.speechVoices().first(where: {
-            $0.language == "en-US" && $0.quality == .enhanced
-        }) {
-            utterance.voice = premiumVoice
-        }
+        utterance.voice = Self.chosenVoice
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 1.04 // a touch quicker, more casual
+        utterance.pitchMultiplier = 1.05
 
         appleSynthesizer.speak(utterance)
+    }
+
+    /// Prefer a young, casual female voice, at the best quality downloaded on the phone
+    /// (Settings → Accessibility → Read & Speak → Voices → English). Premium > Enhanced > default.
+    /// Looked up once per app launch (listing voices is slow); reopen the app after downloading a voice.
+    private static let chosenVoice = bestAppleVoice()
+
+    private static func bestAppleVoice() -> AVSpeechSynthesisVoice? {
+        let preferred = ["Zoe", "Ava", "Allison", "Susan", "Samantha"]
+        // American first, then British/Australian/Irish. Other accents (e.g. Isha, en-IN) are skipped.
+        let accents = ["en-US", "en-GB", "en-AU", "en-IE"]
+        let english = AVSpeechSynthesisVoice.speechVoices()
+            .filter { accents.contains($0.language) }
+            .sorted { accents.firstIndex(of: $0.language)! < accents.firstIndex(of: $1.language)! }
+        for quality in [AVSpeechSynthesisVoiceQuality.premium, .enhanced] {
+            let good = english.filter { $0.quality == quality }
+            // 1) a preferred young female voice, 2) any female voice, 3) any voice — at this quality
+            if let voice = preferred.lazy.compactMap({ name in good.first { $0.name.hasPrefix(name) } }).first
+                ?? good.first(where: { $0.gender == .female })
+                ?? good.first {
+                return voice
+            }
+        }
+        return english.first { $0.name.hasPrefix("Samantha") } ?? AVSpeechSynthesisVoice(language: "en-US")
     }
 
     func setPauseThreshold(_ threshold: TimeInterval) {
@@ -377,5 +449,74 @@ extension SpeechManager: AVSpeechSynthesizerDelegate {
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         Task { @MainActor in self.isSpeaking = false }
+    }
+}
+
+// MARK: - Wake phrase ("Hey Jarvis")
+
+enum WakeWord {
+    static let enabledKey = "wakeWordEnabled"
+    /// Seconds after a reply finishes during which a follow-up needs no wake phrase.
+    static let followUpWindow: TimeInterval = 10
+    /// Seconds to wait for a command after saying only "Hey Jarvis".
+    static let commandWindow: TimeInterval = 8
+
+    static var isEnabled: Bool {
+        UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
+    }
+
+    // "Jarvis" on its own, or a greeting plus a common mis-hearing of it.
+    private static let pattern = try! NSRegularExpression(
+        pattern: #"\b(?:(?:hey|hi|ok|okay)[\s,]+(?:jarvis|jarvi|jervis|jarvas|jarvus|javis|travis)|jarvis)\b[\s,.!?:;-]*"#,
+        options: [.caseInsensitive])
+
+    /// nil when the wake phrase wasn't said. Otherwise the words spoken after it ("" if none).
+    static func command(in text: String) -> String? {
+        let ns = text as NSString
+        guard let match = pattern.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        let rest = ns.substring(from: match.range.location + match.range.length)
+        return rest.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+    }
+
+    private static let stopWords = ["stop", "quiet", "be quiet", "shut up", "cancel", "enough", "that's enough",
+                                    "never mind", "nevermind", "pause", "hush", "silence", "okay stop", "ok stop"]
+
+    /// "Hey Jarvis, stop", "Jarvis be quiet", "hey Jarvis, never mind"…
+    static func isStopCommand(_ text: String) -> Bool {
+        guard let rest = command(in: text)?.lowercased(), !rest.isEmpty else { return false }
+        // Only the stop word, optionally with a polite/short tail: "stop", "stop talking", "be quiet please".
+        let tails = ["", " please", " now", " it", " talking", " that", " right now"]
+        return stopWords.contains { word in tails.contains { rest == word + $0 } }
+    }
+}
+
+// MARK: - Instant on-phone answers
+
+/// Answers a few very common questions locally, in the Jarvis style, with no network round trip.
+/// Matches only short, whole questions so anything more specific still goes to Claude.
+enum QuickAnswers {
+    static func answer(for text: String, now: Date = Date()) -> String? {
+        let q = text.lowercased()
+            .replacingOccurrences(of: #"[^a-z' ]"#, with: " ", options: .regularExpression)
+            .split(separator: " ").joined(separator: " ")
+            .replacingOccurrences(of: #"^(please )|( please)$|( jarvis)$"#, with: "", options: .regularExpression)
+        let hour = Calendar.current.component(.hour, from: now)
+        let partOfDay = hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening"
+
+        if q.range(of: #"^(hi|hello|hey|hiya|yo|good (morning|afternoon|evening|day)|morning|evening|afternoon|you there|are you there)$"#,
+                   options: .regularExpression) != nil {
+            return "Good \(partOfDay), Sir. How can I help?"
+        }
+        if q.range(of: #"^(what time is it|what's the time|what is the time|time|what time is it now|tell me the time|got the time)$"#,
+                   options: .regularExpression) != nil {
+            let f = DateFormatter(); f.dateFormat = "h:mm a"
+            return "It's \(f.string(from: now)), Sir."
+        }
+        if q.range(of: #"^(what's the date|what is the date|what's today's date|what is today's date|today's date|what day is it|what day is it today|what's today|what is today|date)$"#,
+                   options: .regularExpression) != nil {
+            let f = DateFormatter(); f.dateFormat = "EEEE, MMMM d"
+            return "It's \(f.string(from: now)), Sir."
+        }
+        return nil
     }
 }

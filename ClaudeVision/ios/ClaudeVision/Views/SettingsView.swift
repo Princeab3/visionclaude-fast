@@ -5,13 +5,28 @@ struct SettingsView: View {
     @Binding var activeFrameSource: FrameSourceType
     let isConnected: Bool
     let frameSourceStatus: FrameSourceStatus
-    let rayBanManager: RayBanManager
+    @ObservedObject var rayBanManager: RayBanManager
     @ObservedObject var modeManager: ModeManager
-    let onConnect: () -> Void
+    let provider: AssistantProvider
+    let shareFrame: Bool
+    let onConnect: (AssistantProvider, Bool) -> Void
+    let onRemoveKey: () -> Void
+    @State private var selection: AssistantProvider = .claude
+    @State private var frames = false
+    @State private var newKey = ""
+    @State private var hasKey = false
+    @State private var keyError: String?
+    @State private var loaded = false
+    @AppStorage(WakeWord.enabledKey) private var wakeWordEnabled = true
+    @AppStorage(DirectModel.key) private var directModel = DirectModel.haiku.rawValue
+    @AppStorage(DirectRouting.key) private var directRouting = DirectRouting.phoneFirst.rawValue
+    @State private var newClaudeKey = ""
+    @State private var hasClaudeKey = false
     let onConnectGlasses: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var testResult: String?
     @State private var isTesting = false
+    @State private var confirmUnlink = false
     @State private var showRayBanInstructions = false
     @State private var showAddCustomMode = false
 
@@ -21,26 +36,59 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
-                // -- Connection Status --
-                connectionStatusSection
-
-                // -- Server Settings --
-                serverSection
+                Section {
+                    Button {
+                        Task { await rayBanManager.openGlassesUpdate() }
+                    } label: {
+                        Label("Update glasses app in Meta AI", systemImage: "arrow.down.circle.fill")
+                            .font(.headline)
+                    }
+                    .disabled(!rayBanManager.isRegistered)
+                    if let issue = rayBanManager.updateIssue {
+                        Text(issue).foregroundStyle(.red)
+                    }
+                } footer: {
+                    Text(rayBanManager.isRegistered ? "After updating, return here and tap Retry glasses camera." : "Connect Glasses via Meta AI first.")
+                }
+                Section {
+                    Picker("AI provider", selection: $selection) {
+                        ForEach(AssistantProvider.allCases, id: \.self) { item in
+                            Text(item.rawValue).tag(item)
+                        }
+                    }.pickerStyle(.segmented)
+                } header: {
+                    Text("AI provider")
+                }
+                if selection == .grok {
+                    grokSettings
+                } else {
+                    if provider == .claude { connectionStatusSection }
+                    directSection
+                    serverSection
+                }
 
                 // -- Modes --
                 modesSection
 
                 // -- Camera Source --
-                cameraSection
+                if selection == .claude || frames { cameraSection }
 
                 // -- Meta Ray-Ban Glasses --
-                rayBanSection
+                if selection == .claude || frames { rayBanSection }
 
                 // -- Voice & Speech --
                 voiceSection
 
                 // -- ElevenLabs --
-                elevenLabsSection
+                if selection == .claude { elevenLabsSection }
+            }
+            .onAppear {
+                guard !loaded else { return }
+                loaded = true
+                selection = provider
+                frames = shareFrame
+                hasKey = GrokKey.read() != nil
+                hasClaudeKey = ClaudeKey.exists
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Settings")
@@ -54,7 +102,7 @@ struct SettingsView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Done") {
+                    Button(selection == .grok ? "Cancel" : "Done") {
                         dismiss()
                     }
                     .fontWeight(.semibold)
@@ -62,14 +110,97 @@ struct SettingsView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        onConnect()
+                        if selection == .grok {
+                            let key = newKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !key.isEmpty {
+                                guard !key.contains(where: { $0.isWhitespace }), GrokKey.save(key) else {
+                                    keyError = "Check your key and try saving again."
+                                    return
+                                }
+                                newKey = ""
+                            } else if !hasKey {
+                                keyError = "Enter an xAI API key first."
+                                return
+                            }
+                        } else {
+                            let key = newClaudeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !key.isEmpty {
+                                guard key.hasPrefix("sk-ant-"), !key.contains(where: { $0.isWhitespace }),
+                                      ClaudeKey.save(key) else {
+                                    keyError = "That doesn't look like an Anthropic API key (sk-ant-…)."
+                                    return
+                                }
+                                newClaudeKey = ""
+                                hasClaudeKey = true
+                            }
+                        }
+                        onConnect(selection, frames)
                         dismiss()
                     } label: {
-                        Text("Connect")
+                        Text(selection == .grok ? "Use Grok" : "Connect")
                             .fontWeight(.semibold)
                     }
                 }
             }
+        }
+    }
+
+    // MARK: - Phone-direct Claude
+
+    private var directSection: some View {
+        Section {
+            SecureField(hasClaudeKey ? "Replace saved Anthropic key" : "Paste Anthropic API key (sk-ant-…)", text: $newClaudeKey)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            if let keyError, selection == .claude {
+                Text(keyError).font(.caption).foregroundStyle(.red)
+            }
+            Picker("Model", selection: $directModel) {
+                ForEach(DirectModel.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+            }
+            Picker("When the Mac is connected", selection: $directRouting) {
+                ForEach(DirectRouting.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
+            }
+            if hasClaudeKey {
+                Button("Remove Anthropic key", role: .destructive) {
+                    if ClaudeKey.remove() { hasClaudeKey = false }
+                }
+            }
+        } header: {
+            Label("Phone-direct Claude", systemImage: "iphone")
+                .textCase(nil)
+                .font(.subheadline.weight(.semibold))
+        } footer: {
+            Text(hasClaudeKey
+                 ? "Key saved on this iPhone. Without the Mac, the phone answers by itself. “Phone first” also answers everyday questions on the phone when the Mac is on, and sends email, Drive, saving, notes and people questions to the Mac."
+                 : "Add an Anthropic API key so Jarvis works without the Mac. Billed per use by Anthropic, separately from a Claude subscription. Tap Connect to save.")
+        }
+    }
+
+    private var grokSettings: some View {
+        Section {
+            Label("Grok 4.7 · Apple voice", systemImage: "waveform")
+            SecureField(hasKey ? "Replace saved key" : "Paste xAI API key", text: $newKey)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            if hasKey {
+                Button("Remove saved key", role: .destructive) {
+                    guard GrokKey.remove() else {
+                        keyError = "Could not remove the key."
+                        return
+                    }
+                    newKey = ""
+                    hasKey = false
+                    onRemoveKey()
+                }
+            }
+            if let keyError { Text(keyError).foregroundStyle(.red) }
+            Link("Get an xAI API key", destination: URL(string: "https://console.x.ai/")!)
+            Toggle("Include camera frame", isOn: $frames)
+        } header: {
+            Text("Direct to xAI")
+        } footer: {
+            Text("Tap Use Grok to save your key in this iPhone’s Keychain. Each question sends text and recent Grok turns to xAI. Camera sharing adds one image per question. API charges apply.")
         }
     }
 
@@ -285,7 +416,7 @@ struct SettingsView: View {
                 .textCase(nil)
                 .font(.subheadline.weight(.semibold))
         } footer: {
-            Text("Modes inject specialized context so Claude responds as a domain expert. Toggle built-in modes to show or hide them from the quick selector.")
+            Text("Modes guide visual answers. Toggle built-in modes to show or hide them from the quick selector.")
         }
     }
 
@@ -400,6 +531,50 @@ struct SettingsView: View {
                     .foregroundStyle(rayBanManager.isRegistered ? .green : accentColor)
             }
 
+            if case .error(let message) = rayBanManager.connectionStatus {
+                Text(message).foregroundStyle(.red)
+            }
+            if activeFrameSource == .rayBan && rayBanManager.isRegistered {
+                LabeledContent("Bluetooth access", value: rayBanManager.bluetoothAccess)
+                LabeledContent("iOS accessory", value: rayBanManager.accessoryStatus)
+                LabeledContent("Meta SDK", value: "1.0.1")
+                LabeledContent("Meta devices", value: String(rayBanManager.deviceCount))
+                if rayBanManager.bluetoothAccess == "Denied" {
+                    Button("Open iPhone app settings") {
+                        UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
+                    }
+                }
+                LabeledContent("Meta link", value: rayBanManager.metaLink)
+                LabeledContent("Camera", value: rayBanManager.streamDetail)
+                LabeledContent("Frames received", value: String(rayBanManager.frameCount))
+                Picker("Resolution", selection: Binding(
+                    get: { rayBanManager.quality },
+                    set: { rayBanManager.selectQuality($0) }
+                )) {
+                    ForEach(RayBanManager.Quality.allCases, id: \.self) { level in
+                        Text(level.rawValue).tag(level)
+                    }
+                }
+                LabeledContent("Received frame", value: rayBanManager.frameSize)
+                Button("Retry glasses camera") {
+                    rayBanManager.retry()
+                }
+            }
+
+            if rayBanManager.isRegistered && !rayBanManager.isRunning {
+                Button("Disconnect VisionClaude from Meta AI", role: .destructive) {
+                    confirmUnlink = true
+                }
+                .confirmationDialog("Disconnect VisionClaude only?", isPresented: $confirmUnlink, titleVisibility: .visible) {
+                    Button("Disconnect app", role: .destructive) {
+                        Task { await rayBanManager.unlinkApp() }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Your glasses stay paired. After disconnecting, tap Connect Glasses via Meta AI to authorize VisionClaude again.")
+                }
+            }
+
             // Connect button
             if !rayBanManager.isRegistered {
                 Button {
@@ -453,6 +628,11 @@ struct SettingsView: View {
 
     private var voiceSection: some View {
         Section {
+            HStack(spacing: 14) {
+                settingIcon("ear", color: .green)
+                Toggle("Wake phrase “Hey Jarvis”", isOn: $wakeWordEnabled)
+            }
+
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 14) {
                     settingIcon("waveform", color: .green)
@@ -470,7 +650,7 @@ struct SettingsView: View {
                 settingIcon("speaker.wave.3.fill", color: .green)
                 Text("TTS Provider")
                 Spacer()
-                Text(config.elevenLabsAPIKey.isEmpty ? "Apple (Basic)" : "ElevenLabs")
+                Text(selection == .grok || config.elevenLabsAPIKey.isEmpty ? "Apple (Basic)" : "ElevenLabs")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 10)
@@ -482,7 +662,7 @@ struct SettingsView: View {
                 .textCase(nil)
                 .font(.subheadline.weight(.semibold))
         } footer: {
-            Text("Controls how long VisionClaude waits after you stop speaking before sending your message. Lower values feel snappier.")
+            Text("With the wake phrase on, only what you say after “Hey Jarvis” is sent. Follow-ups within 10 seconds of a reply need no wake phrase. Pause threshold controls how long VisionClaude waits after you stop speaking before sending.")
         }
     }
 
@@ -686,7 +866,7 @@ struct AddCustomModeView: View {
                 } header: {
                     Text("System Prompt")
                 } footer: {
-                    Text("Instructions for Claude when this mode is active. Be specific about the expertise and response style you want.")
+                    Text("Instructions for visual answers in this mode. Be specific about the expertise and response style you want.")
                 }
 
                 // Quick Actions

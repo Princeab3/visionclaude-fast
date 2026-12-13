@@ -24,7 +24,7 @@ struct ClaudeVisionApp: App {
                         return // Not a DAT SDK callback
                     }
 
-                    print("[App] Received DAT SDK callback: \(url)")
+                    print("[App] Received DAT SDK callback")
                     Task {
                         do {
                             _ = try await Wearables.shared.handleUrl(url)

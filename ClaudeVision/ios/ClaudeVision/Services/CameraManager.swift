@@ -144,6 +144,7 @@ class CameraManager: NSObject, ObservableObject, FrameSource {
     func stop() {
         guard isRunning else { return }
         captureSession.stopRunning()
+        latestFrame = nil
         isRunning = false
         connectionStatus = .disconnected
     }

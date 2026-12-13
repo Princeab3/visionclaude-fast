@@ -125,7 +125,14 @@ struct ContentView: View {
                 frameSourceStatus: viewModel.frameSourceStatus,
                 rayBanManager: viewModel.rayBanManager,
                 modeManager: viewModel.modeManager,
-                onConnect: { Task { await viewModel.connect() } },
+                provider: viewModel.provider,
+                shareFrame: viewModel.shareFrame,
+                onConnect: { provider, frames in
+                    Task { await viewModel.select(provider, frames: frames) }
+                },
+                onRemoveKey: {
+                    if viewModel.provider == .grok { viewModel.disconnect() }
+                },
                 onConnectGlasses: { Task { await viewModel.connectGlasses() } }
             )
         }
@@ -156,7 +163,16 @@ struct ContentView: View {
 
     @ViewBuilder
     private var cameraLayer: some View {
-        if viewModel.activeFrameSource == .iPhone {
+        if viewModel.provider == .grok && !viewModel.shareFrame {
+            ZStack {
+                Color.black
+                VStack(spacing: 14) {
+                    Image(systemName: "waveform").font(.largeTitle)
+                    Text("Grok · Voice only").font(.headline)
+                    Text("Camera sharing is off").font(.subheadline)
+                }.foregroundStyle(.secondary)
+            }
+        } else if viewModel.activeFrameSource == .iPhone {
             CameraPreviewView(session: viewModel.cameraManager.captureSession)
         } else {
             ZStack {
@@ -182,6 +198,13 @@ struct ContentView: View {
                             Text(viewModel.frameSourceStatus.label)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal)
+                            if case .error = viewModel.frameSourceStatus, viewModel.rayBanManager.isRegistered {
+                                Button("Update glasses app in Meta AI") {
+                                    Task { await viewModel.rayBanManager.openGlassesUpdate() }
+                                }.buttonStyle(.borderedProminent).tint(.anthropicOrange)
+                            }
                         }
                     }
                 }
@@ -311,11 +334,15 @@ struct ContentView: View {
                     .frame(width: 8, height: 8)
                     .shadow(color: viewModel.isConnected ? .green.opacity(0.5) : .red.opacity(0.5), radius: 4)
 
-                Image(systemName: viewModel.connectionMode == .channel ? "bolt.fill" : "globe")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(viewModel.isConnected ? .white : .white.opacity(0.5))
+                if viewModel.provider == .grok {
+                    Text("Grok").font(.caption.bold())
+                } else {
+                    Image(systemName: viewModel.connectionMode == .channel ? "bolt.fill" : "globe")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(viewModel.isConnected ? .white : .white.opacity(0.5))
+                }
 
-                Image(systemName: viewModel.activeFrameSource.icon)
+                Image(systemName: viewModel.provider == .grok && !viewModel.shareFrame ? "video.slash" : viewModel.activeFrameSource.icon)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(frameSourceColor)
             }
