@@ -17,6 +17,7 @@ class SessionViewModel: ObservableObject {
     @Published private(set) var shareFrame = UserDefaults.standard.bool(forKey: "grokShareFrame")
     private var grokHistory: [GrokAPI.Turn] = []
     private var grokRequest: Task<String, Error>?
+    private var botRequest: Task<Void, Never>?
     private var generation = UUID()
 
     @Published var state: SessionState = .disconnected
@@ -443,7 +444,7 @@ class SessionViewModel: ObservableObject {
 
     func sendText(_ text: String) async {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        await handleUserSpeech(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        await answerOrSend(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     // MARK: - Wake phrase
@@ -485,7 +486,16 @@ class SessionViewModel: ObservableObject {
     }
 
     /// Easy questions (greetings, time, date) are answered on the phone instantly; the rest go to Claude.
+    /// "Ask my bot …" is routed to the Existing Grok Bot webhook before Claude or Grok API.
     private func answerOrSend(_ text: String) async {
+        let corrected = BotVoice.correctInvocation(text)
+        if let question = BotVoice.request(
+            corrected,
+            enabled: UserDefaults.standard.bool(forKey: "existingBot.enabled")
+        ) {
+            await askExistingBot(question, displayed: corrected)
+            return
+        }
         guard !isProcessing, let answer = QuickAnswers.answer(for: text) else {
             await handleUserSpeech(text)
             return
@@ -498,9 +508,64 @@ class SessionViewModel: ObservableObject {
         observeSpeechCompletion()
     }
 
+    /// Webhook → Grok Bot routine → Mac tunnel reply → Apple TTS (text only, no camera).
+    private func askExistingBot(_ question: String, displayed: String) async {
+        guard !isProcessing else { return }
+        isProcessing = true
+        botRequest?.cancel()
+        transcript.append(TranscriptMessage(role: .user, text: displayed))
+        currentTranscription = ""
+        errorMessage = nil
+        dropNextReply = false
+        if speechManager.isListening { speechManager.stopListening() }
+        if speechManager.isSpeaking { speechManager.stopSpeaking() }
+        state = .thinking
+        let current = generation
+        let style = "For your own spoken answer, be warm, concise and lightly witty. Address me as Sir. Preserve any quoted text and verbatim email exactly."
+        let task = Task { @MainActor in
+            let answer: String
+            do {
+                guard let relay = BotRelay.load() else {
+                    throw BotRelay.Problem("Unlock the phone and set up Existing Grok Bot in Settings.")
+                }
+                answer = try await relay.ask(question + "\n" + style) { status in
+                    guard current == self.generation else { return }
+                    self.errorMessage = status
+                }
+            } catch {
+                answer = error.localizedDescription
+            }
+            guard current == self.generation else { return }
+            if Task.isCancelled {
+                self.errorMessage = nil
+                self.isProcessing = false
+                self.state = self.isConnected ? .listening : .idle
+                self.resumeWakeListening(after: 0.1)
+                return
+            }
+            self.errorMessage = nil
+            self.isProcessing = false
+            self.transcript.append(TranscriptMessage(role: .assistant, text: answer))
+            if self.dropNextReply {
+                self.dropNextReply = false
+                self.state = .listening
+                self.resumeWakeListening(after: 0.1)
+                return
+            }
+            self.state = .speaking
+            self.speechManager.speak(answer, appleOnly: true)
+            self.observeSpeechCompletion()
+        }
+        botRequest = task
+        await task.value
+        if current == generation { botRequest = nil }
+    }
+
     /// Stop talking now. If Claude is still working on an answer, don't speak it when it arrives.
     func stopReply() {
         awakeUntil = nil
+        botRequest?.cancel()
+        botRequest = nil
         if isProcessing && !speechManager.isSpeaking {
             dropNextReply = true
             isProcessing = false
@@ -693,6 +758,8 @@ class SessionViewModel: ObservableObject {
         grokRequest?.cancel()
         grokRequest = nil
         grokHistory.removeAll()
+        botRequest?.cancel()
+        botRequest = nil
         if provider == .grok {
             isProcessing = false
             speechManager.stopListening(releaseMic: true)

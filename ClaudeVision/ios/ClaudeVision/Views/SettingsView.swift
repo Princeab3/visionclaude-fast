@@ -67,6 +67,8 @@ struct SettingsView: View {
                     serverSection
                 }
 
+                existingGrokBotSection
+
                 // -- Modes --
                 modesSection
 
@@ -174,6 +176,18 @@ struct SettingsView: View {
             Text(hasClaudeKey
                  ? "Key saved on this iPhone. Without the Mac, the phone answers by itself. “Phone first” also answers everyday questions on the phone when the Mac is on, and sends email, Drive, saving, notes and people questions to the Mac."
                  : "Add an Anthropic API key so Jarvis works without the Mac. Billed per use by Anthropic, separately from a Claude subscription. Tap Connect to save.")
+        }
+    }
+
+    private var existingGrokBotSection: some View {
+        Section {
+            NavigationLink {
+                BotRelayView()
+            } label: {
+                Label("Existing Grok Bot", systemImage: "bolt.horizontal.circle")
+            }
+        } footer: {
+            Text("Route “Ask my bot …” to a Grok Bot webhook through the Mac tunnel. Jarvis/Claude stays the default for everything else. Only one glasses app can be connected — keep VisionClaude.")
         }
     }
 

@@ -142,6 +142,7 @@ Point your camera at something and say *"What am I looking at?"* — Claude desc
 - Tap-to-interrupt: stop Claude mid-sentence
 - Bluetooth mic routing for hands-free glasses operation
 - Configurable from the web dashboard or iOS app settings
+- **Existing Grok Bot** — say “Ask my bot …” to hit a Grok Bot webhook via the Mac tunnel (`ClaudeVision/GrokBotConnector`), without a second glasses app
 
 ### Channel Dashboard (http://localhost:18790)
 
