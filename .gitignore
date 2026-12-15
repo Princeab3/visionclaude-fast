@@ -71,3 +71,8 @@ ClaudeVision/ios/phone.env
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Local face data (never commit)
+faces.json
+faces.json.tmp
+.venv/
